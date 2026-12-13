@@ -25,3 +25,38 @@ minertrack:
 
 network:
   dedupe-millis: 350
+
+# Compatibility guard for running Vulcan and GrimAC on the same server.
+#
+# Both anti-cheats share the confirmation (ping/pong) packet channel. GrimAC
+# cancels some of those packets, so Vulcan occasionally sees a confirmation
+# reply out of order and disconnects the player with a fake vanilla
+#   Internal Exception: io.netty.handler.timeout.ReadTimeoutException
+# Vulcan hardcodes that kick and has no option to turn it off, so this guard
+# cancels the resulting PlayerKickEvent and keeps the player online.
+#
+# Only kick reasons matching the patterns below are affected: staff kicks,
+# bans and normal anti-cheat punishments still work as usual.
+kick-guard:
+  enabled: true
+
+  # cancel = 拦截踢人并保持玩家在线；log = 只记录不拦截（灰度/回滚用）
+  # 也可以在游戏内用 /ellanac kickguard cancel|log 即时切换，无需重启
+  mode: cancel
+
+  # Vulcan 的 connection 类踢人（invalid / out-of-order / no-response /
+  # max-size / keepalive / max-ping）共用这条伪造的原版报错文本，全部覆盖。
+  patterns:
+    - "Internal Exception: io.netty.handler.timeout.ReadTimeoutException"
+    # GrimAC 的刷包踢人（会放行恶意刷包，默认不开）:
+    # - "spamming invalid packets"
+
+  # 每次拦截写入 plugins/EllanAntiCheatBridge/kick-guard.log
+  log-file: true
+
+  # 是否把拦截事件作为一条告警转发到 Velocity（source = KickGuard）
+  report-to-staff: true
+
+  # 是否给被拦截的玩家发一句提示
+  notify-player: false
+  notify-message: "<gray>反作弊连接校验出现抖动，已自动为你保持连接。</gray>"

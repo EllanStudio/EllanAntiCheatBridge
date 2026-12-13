@@ -18,6 +18,8 @@ broadcasts them to staff on every backend server.
 - Configurable source filters, minimum VL, ignored checks and deduplication.
 - Rate limiting and packet validation on the proxy.
 - No bundled Vulcan or GrimAC binary dependencies.
+- Kick guard: keeps players online when Vulcan disconnects them because of its
+  confirmation-packet conflict with GrimAC (see below).
 
 ## Modules
 
@@ -61,10 +63,16 @@ alert.
 /ellanac status
 /ellanac reload
 /ellanac test
+/ellanac kickguard status
+/ellanac kickguard cancel|log
+/ellanac kickguard test [player]
 ```
 
 `/ellanac reload` reloads both `config.yml` and `messages.yml` without restarting
 the backend.
+
+`/ellanac kickguard cancel|log` switches the kick guard at runtime: `cancel`
+keeps players online, `log` only records what would have been cancelled.
 
 ### Velocity
 
@@ -133,6 +141,32 @@ velocity/build/libs/EllanAntiCheatBridge-Velocity-1.0.0.jar
 Vulcan and GrimAC can both observe transaction packets. Vulcan's
 `connection.other-anticheat-support` setting must be enabled when another
 packet-based anti-cheat is installed.
+
+Vulcan's confirmation handling is still not fully compatible with GrimAC: even
+with separate transaction ID ranges, GrimAC cancels some confirmation packets,
+Vulcan then sees an out-of-order reply and disconnects the player with a fake
+`Internal Exception: io.netty.handler.timeout.ReadTimeoutException`. Vulcan
+hardcodes those kicks and offers no configuration switch, so the backend module
+ships a kick guard: it listens for `PlayerKickEvent`, and when the reason
+matches a configured pattern it cancels the event. Paper aborts the disconnect
+when the event is cancelled, so the player stays online while Vulcan keeps
+checking them.
+
+```yaml
+kick-guard:
+  enabled: true
+  mode: cancel            # cancel | log
+  patterns:
+    - "Internal Exception: io.netty.handler.timeout.ReadTimeoutException"
+  log-file: true          # plugins/EllanAntiCheatBridge/kick-guard.log
+  report-to-staff: true   # forwards a "KickGuard / ConnectionGuard" alert
+  notify-player: false
+  notify-message: "<gray>反作弊连接校验出现抖动，已自动为你保持连接。</gray>"
+```
+
+Only matching reasons are touched, so staff kicks, bans and native anti-cheat
+punishments are unaffected. Roll back instantly with
+`/ellanac kickguard log`, or remove the section to disable the guard.
 
 The plugin uses reflection for Vulcan and GrimAC integration so the repository
 does not redistribute proprietary Vulcan binaries. GrimAC integration follows
