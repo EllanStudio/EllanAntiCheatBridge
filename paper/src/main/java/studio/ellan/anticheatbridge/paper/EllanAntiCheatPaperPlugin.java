@@ -31,6 +31,7 @@ public final class EllanAntiCheatPaperPlugin extends JavaPlugin implements Comma
     private VulcanHook vulcanHook;
     private GrimHook grimHook;
     private MinerTrackHook minerTrackHook;
+    private KickGuard kickGuard;
 
     @Override
     public void onEnable() {
@@ -67,6 +68,10 @@ public final class EllanAntiCheatPaperPlugin extends JavaPlugin implements Comma
         if (settings.minerTrack()) {
             minerTrackHook.enable();
         }
+
+        kickGuard = new KickGuard(this);
+        kickGuard.reload(getConfig());
+        kickGuard.enable();
 
         getLogger().info("Anti-cheat bridge enabled as server '" + serverName() + "'.");
     }
@@ -114,6 +119,7 @@ public final class EllanAntiCheatPaperPlugin extends JavaPlugin implements Comma
     private boolean accept(AlertData alert) {
         PaperSettings current = settings;
         if (!"MinerTrack".equalsIgnoreCase(alert.source())
+            && !"KickGuard".equalsIgnoreCase(alert.source())
             && alert.violations() < current.minimumViolationLevel()) {
             return false;
         }
@@ -173,7 +179,7 @@ public final class EllanAntiCheatPaperPlugin extends JavaPlugin implements Comma
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0) {
-            sender.sendMessage("§8[§6艾尔岚反作弊§8] §7用法: /ellanac <status|alerts|reload|test>");
+            sender.sendMessage("§8[§6艾尔岚反作弊§8] §7用法: /ellanac <status|alerts|reload|test|kickguard>");
             return true;
         }
 
@@ -201,6 +207,12 @@ public final class EllanAntiCheatPaperPlugin extends JavaPlugin implements Comma
                 sender.sendMessage("§8• §7Grim hook: §f" + (grimHook != null && grimHook.isEnabled()));
                 sender.sendMessage("§8• §7MinerTrack hook: §f" + (minerTrackHook != null && minerTrackHook.isEnabled()));
                 sender.sendMessage("§8• §7转发到 Velocity: §f" + settings.forwardToProxy());
+                if (kickGuard != null) {
+                    sender.sendMessage("§8• §7Kick guard: §f"
+                        + (kickGuard.isEnabled() ? (kickGuard.isCancelling() ? "cancel" : "log") : "off")
+                        + " §8(拦截 §f" + kickGuard.cancelledCount()
+                        + " §8/ 命中 §f" + kickGuard.matchedCount() + "§8)");
+                }
                 return true;
             }
             case "reload" -> {
@@ -213,6 +225,9 @@ public final class EllanAntiCheatPaperPlugin extends JavaPlugin implements Comma
                 messages = MessageSettings.load(this);
                 descriptions = DescriptionTranslator.load(this);
                 renderer = new AlertRenderer(messages, descriptions);
+                if (kickGuard != null) {
+                    kickGuard.reload(getConfig());
+                }
                 sender.sendMessage("§8[§6艾尔岚反作弊§8] §a配置已重载。");
                 return true;
             }
@@ -250,8 +265,51 @@ public final class EllanAntiCheatPaperPlugin extends JavaPlugin implements Comma
                 sender.sendMessage("§8[§6艾尔岚反作弊§8] §a测试告警已发送。");
                 return true;
             }
+            case "kickguard" -> {
+                if (!sender.hasPermission("ellan.anticheat.admin")) {
+                    sender.sendMessage("§c你没有权限。");
+                    return true;
+                }
+                if (kickGuard == null) {
+                    sender.sendMessage("§cKick guard 未初始化。");
+                    return true;
+                }
+                String sub = args.length < 2 ? "status" : args[1].toLowerCase(Locale.ROOT);
+                switch (sub) {
+                    case "status" -> {
+                        sender.sendMessage("§8[§6艾尔岚反作弊§8] §7Kick guard: §f"
+                            + (kickGuard.isEnabled() ? (kickGuard.isCancelling() ? "cancel" : "log") : "off"));
+                        sender.sendMessage("§8• §7拦截次数: §f" + kickGuard.cancelledCount()
+                            + " §8/ §7命中: §f" + kickGuard.matchedCount());
+                        sender.sendMessage("§8• §7匹配规则: §f");
+                        for (String pattern : kickGuard.patterns()) {
+                            sender.sendMessage("§8  - §7" + pattern);
+                        }
+                    }
+                    case "cancel", "log" -> {
+                        boolean cancel = sub.equals("cancel");
+                        kickGuard.setCancelling(cancel);
+                        sender.sendMessage("§8[§6艾尔岚反作弊§8] §aKick guard 已切换为 §f"
+                            + (cancel ? "cancel" : "log") + " §a模式。");
+                    }
+                    case "test" -> {
+                        Player target = args.length >= 3 ? Bukkit.getPlayerExact(args[2]) : firstOnlinePlayer();
+                        if (target == null) {
+                            sender.sendMessage("§c找不到在线玩家。");
+                            return true;
+                        }
+                        sender.sendMessage("§8[§6艾尔岚反作弊§8] §7正在对 §f" + target.getName()
+                            + " §7发送测试踢出（原因与 Vulcan 一致）。");
+                        kickGuard.testKick(target);
+                    }
+                    default -> sender.sendMessage(
+                        "§8[§6艾尔岚反作弊§8] §7用法: /ellanac kickguard <status|cancel|log|test [玩家]>"
+                    );
+                }
+                return true;
+            }
             default -> {
-                sender.sendMessage("§8[§6艾尔岚反作弊§8] §7用法: /ellanac <status|alerts|reload|test>");
+                sender.sendMessage("§8[§6艾尔岚反作弊§8] §7用法: /ellanac <status|alerts|reload|test|kickguard>");
                 return true;
             }
         }
@@ -268,7 +326,7 @@ public final class EllanAntiCheatPaperPlugin extends JavaPlugin implements Comma
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) {
             List<String> values = new ArrayList<>();
-            for (String value : List.of("status", "alerts", "reload", "test")) {
+            for (String value : List.of("status", "alerts", "reload", "test", "kickguard")) {
                 if (value.startsWith(args[0].toLowerCase(Locale.ROOT))) {
                     values.add(value);
                 }
